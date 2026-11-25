@@ -1,0 +1,41 @@
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Yerel makineye özel (SDK yolu, kullanıcı adı içerir)
+local.properties
+
+# İmzalama: anahtar deposu ve şifreleri ASLA yüklenmemeli
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# Derleme çıktıları
+/app/release/
+/app/debug/
+*.apk
+*.aab
+*.apks
+output-metadata.json
+mapping.txt
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.navigation/
+
+# Hata ayıklama ve sistem dosyaları
+*.hprof
+*.log
+.DS_Store
+Thumbs.db
+
+# Claude Code yerel ayarları
+.claude/settings.local.json

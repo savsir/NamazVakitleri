@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Hilal -->
+    <path
+        android:fillColor="#F3D58B"
+        android:pathData="M60,30 A24,24 0 1,0 78,70 A19,19 0 1,1 60,30 Z" />
+    <!-- Yıldız -->
+    <path
+        android:fillColor="#F3D58B"
+        android:pathData="M72,40 L74.4,46.2 L81,46.6 L75.9,50.8 L77.6,57.2 L72,53.6 L66.4,57.2 L68.1,50.8 L63,46.6 L69.6,46.2 Z" />
+</vector>

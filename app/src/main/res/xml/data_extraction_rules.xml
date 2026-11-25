@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: ayarlar ve eklenen şehirler yedeklenir; GPS koordinatı içeren vakit önbelleği yedeklenmez -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="prayer_cache.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="prayer_cache.xml" />
+    </device-transfer>
+</data-extraction-rules>
