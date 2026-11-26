@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Brightness5
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NearMe
@@ -130,11 +131,14 @@ fun PrayerScreen(viewModel: MainViewModel) {
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val hasPermission by viewModel.hasPermission.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val qiblaLocation by viewModel.qiblaLocation.collectAsStateWithLifecycle()
+    val qiblaLoading by viewModel.qiblaLoading.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
+    var showQibla by rememberSaveable { mutableStateOf(false) }
     var scrollToId by remember { mutableStateOf<String?>(null) }
 
     fun hasLocation() = ContextCompat.checkSelfPermission(
@@ -255,6 +259,19 @@ fun PrayerScreen(viewModel: MainViewModel) {
         )
     }
 
+    if (showQibla) {
+        QiblaSheet(
+            location = qiblaLocation,
+            loading = qiblaLoading,
+            hasPermission = hasPermission,
+            onLocate = viewModel::locateForQibla,
+            onRequestPermission = {
+                permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION))
+            },
+            onDismiss = { showQibla = false },
+        )
+    }
+
     if (showSettings) {
         SettingsSheet(
             config = config,
@@ -318,6 +335,7 @@ fun PrayerScreen(viewModel: MainViewModel) {
                 currentPage = pagerState.currentPage,
                 notificationsOn = settings.enabled && notificationsAllowed,
                 onAddCity = { showPicker = true },
+                onQibla = { showQibla = true },
                 onNotifications = { showNotifications = true },
                 onSettings = { showSettings = true },
             )
@@ -365,6 +383,7 @@ private fun TopRow(
     currentPage: Int,
     notificationsOn: Boolean,
     onAddCity: () -> Unit,
+    onQibla: () -> Unit,
     onNotifications: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -381,6 +400,9 @@ private fun TopRow(
         Spacer(Modifier.weight(1f))
         FilledTonalIconButton(onClick = onAddCity) {
             Icon(Icons.Rounded.Add, contentDescription = "Konum ekle")
+        }
+        FilledTonalIconButton(onClick = onQibla) {
+            Icon(Icons.Rounded.Explore, contentDescription = "Kıble pusulası")
         }
         FilledTonalIconButton(onClick = onNotifications) {
             Icon(

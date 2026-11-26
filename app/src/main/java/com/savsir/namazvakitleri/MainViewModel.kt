@@ -11,6 +11,7 @@ import com.savsir.namazvakitleri.data.LocationStore
 import com.savsir.namazvakitleri.data.PrayerData
 import com.savsir.namazvakitleri.data.PrayerRepository
 import com.savsir.namazvakitleri.data.PrayerType
+import com.savsir.namazvakitleri.data.QiblaLocation
 import com.savsir.namazvakitleri.data.SavedCity
 import com.savsir.namazvakitleri.data.Sehir
 import com.savsir.namazvakitleri.data.Ulke
@@ -125,6 +126,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         sehirCache[ulkeId] ?: DiyanetApi.sehirler(ulkeId).also { sehirCache[ulkeId] = it }
     suspend fun ilceler(sehirId: String): List<Ilce> =
         ilceCache[sehirId] ?: DiyanetApi.ilceler(sehirId).also { ilceCache[sehirId] = it }
+
+    // ---- Kıble -------------------------------------------------------------------------------
+
+    private val _qiblaLocation = MutableStateFlow<QiblaLocation?>(null)
+    val qiblaLocation: StateFlow<QiblaLocation?> = _qiblaLocation.asStateFlow()
+
+    private val _qiblaLoading = MutableStateFlow(false)
+    val qiblaLoading: StateFlow<Boolean> = _qiblaLoading.asStateFlow()
+
+    private var qiblaJob: Job? = null
+
+    /** Kıble için canlı konum alınır; alınamazsa son kayıtlı GPS konumu kullanılır. */
+    fun locateForQibla() {
+        if (qiblaJob?.isActive == true) return
+        val fallback = repository.cachedCoordinates()?.let { (lat, lon) -> QiblaLocation(lat, lon, fromCache = true) }
+        if (!_hasPermission.value) {
+            if (_qiblaLocation.value == null) _qiblaLocation.value = fallback
+            return
+        }
+        qiblaJob = viewModelScope.launch {
+            _qiblaLoading.value = true
+            try {
+                val loc = locationProvider.coordinates()
+                _qiblaLocation.value = QiblaLocation(loc.latitude, loc.longitude)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_qiblaLocation.value == null) _qiblaLocation.value = fallback
+            } finally {
+                _qiblaLoading.value = false
+            }
+        }
+    }
 
     // ---- Vakit verisi -----------------------------------------------------------------------
 

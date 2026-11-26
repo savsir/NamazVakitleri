@@ -18,6 +18,12 @@ class PrayerRepository(context: Context) {
     /** Bulunulan yerin (GPS) son kaydedilen verileri; uygulama açılırken ağ beklemeden gösterilir. */
     fun cached(): PrayerData? = readCache()?.toDomain()
 
+    /** Bulunulan yerin son kaydedilen koordinatları (kıble için, canlı konum alınamazsa). */
+    fun cachedCoordinates(): Pair<Double, Double>? {
+        val cache = readCache() ?: return null
+        return (cache.latitude ?: return null) to (cache.longitude ?: return null)
+    }
+
     /** Sabit şehrin kayıtlı verileri. */
     fun cachedCity(ilceId: String): PrayerData? = readCache(cityKey(ilceId))?.toDomain()
 

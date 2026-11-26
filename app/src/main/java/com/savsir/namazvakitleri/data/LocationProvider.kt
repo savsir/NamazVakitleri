@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
+import android.location.Location
 import android.os.Build
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -45,15 +46,19 @@ class LocationProvider(private val context: Context) {
 
     private val fused = LocationServices.getFusedLocationProviderClient(context)
 
+    /** Adres çözümlemeden yalnızca koordinatlar (ör. kıble pusulası için). */
     @SuppressLint("MissingPermission")
-    suspend fun current(): UserLocation {
-        val location = runCatching {
+    suspend fun coordinates(): Location =
+        runCatching {
             fused.getCurrentLocation(
                 Priority.PRIORITY_BALANCED_POWER_ACCURACY,
                 CancellationTokenSource().token,
             ).await()
         }.getOrNull() ?: fused.lastLocation.await()
         ?: error("Konum alınamadı. Konum servislerinin açık olduğundan emin olun.")
+
+    suspend fun current(): UserLocation {
+        val location = coordinates()
 
         val address = reverseGeocode(location.latitude, location.longitude)
         return UserLocation(
