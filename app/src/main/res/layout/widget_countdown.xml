@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget'ta saniye saniye geri sayım: sistem kendisi işletir, widget'ı sürekli yenilemek gerekmez -->
+<Chronometer xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/countdown"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:countDown="true"
+    android:gravity="center"
+    android:includeFontPadding="false"
+    android:singleLine="true"
+    android:textStyle="bold" />

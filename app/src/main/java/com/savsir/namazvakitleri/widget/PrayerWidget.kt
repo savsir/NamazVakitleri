@@ -1,8 +1,10 @@
 package com.savsir.namazvakitleri.widget
 
 import android.content.Context
-import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -14,10 +16,11 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -34,29 +37,20 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
-import androidx.glance.material3.ColorProviders
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
 import com.savsir.namazvakitleri.MainActivity
 import com.savsir.namazvakitleri.R
 import com.savsir.namazvakitleri.data.PrayerData
 import com.savsir.namazvakitleri.data.PrayerRepository
 import com.savsir.namazvakitleri.data.PrayerTime
-import com.savsir.namazvakitleri.data.PrayerType
 import com.savsir.namazvakitleri.data.Schedule
 import com.savsir.namazvakitleri.data.schedule
-import com.savsir.namazvakitleri.ui.theme.DarkColors
-import com.savsir.namazvakitleri.ui.theme.LightColors
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
-/** Android 11 ve altında uygulamanın kendi şeması; 12+ duvar kağıdı renkleri (Material You). */
-private val FallbackColors = ColorProviders(light = LightColors, dark = DarkColors)
-private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
-
+/** "Günün Vakitleri": bugünün altı vakti, şu anki ve sıradaki vakit vurgulu. */
 class PrayerWidget : GlanceAppWidget() {
 
     companion object {
@@ -71,18 +65,24 @@ class PrayerWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(COMPACT, WIDE, TALL))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
         provideContent {
-            GlanceTheme(colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) GlanceTheme.colors else FallbackColors) {
-                // Her güncellemede yeniden okunur (veri ve saat)
-                val data = PrayerRepository(LocalContext.current).primaryCached()
-                WidgetContent(data, LocalDateTime.now())
+            WidgetTheme {
+                // Sinyal değişince (opaklık, veri, vakit geçişi) açık oturumda da hemen yeniden çizilir
+                val version by WidgetSignal.version.collectAsState()
+                key(version) {
+                    val ctx = LocalContext.current
+                    val data = PrayerRepository(ctx).primaryCached()
+                    val palette = WidgetPalette(ctx, WidgetPrefs.opacity(ctx, appWidgetId))
+                    WidgetContent(data, LocalDateTime.now(), palette)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun WidgetContent(data: PrayerData?, now: LocalDateTime) {
+private fun WidgetContent(data: PrayerData?, now: LocalDateTime, palette: WidgetPalette) {
     val size = LocalSize.current
     val sched = data?.let { schedule(it, now) }
 
@@ -90,7 +90,7 @@ private fun WidgetContent(data: PrayerData?, now: LocalDateTime) {
         modifier = GlanceModifier
             .fillMaxSize()
             .appWidgetBackground()
-            .background(GlanceTheme.colors.widgetBackground)
+            .background(palette.fill(GlanceTheme.colors.widgetBackground))
             .cornerRadius(28.dp)
             .padding(12.dp)
             .clickable(actionStartActivity<MainActivity>()),
@@ -105,20 +105,20 @@ private fun WidgetContent(data: PrayerData?, now: LocalDateTime) {
             return@Column
         }
 
-        Header(data.locationName, sched, showNext = size.width >= 250.dp || size.height >= 200.dp)
+        Header(data.locationName, sched, palette, showNext = size.width >= 250.dp || size.height >= 200.dp)
         Spacer(GlanceModifier.height(8.dp))
 
         val times = sched.today.times
         when {
-            size.height >= 200.dp -> ListLayout(times, sched)
-            size.width >= 250.dp -> RowLayout(times, sched)
-            else -> GridLayout(times, sched)
+            size.height >= 200.dp -> ListLayout(times, sched, palette)
+            size.width >= 250.dp -> RowLayout(times, sched, palette)
+            else -> GridLayout(times, sched, palette)
         }
     }
 }
 
 @Composable
-private fun Header(location: String, sched: Schedule, showNext: Boolean) {
+private fun Header(location: String, sched: Schedule, palette: WidgetPalette, showNext: Boolean) {
     Row(GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(
             provider = ImageProvider(R.drawable.ic_widget_location),
@@ -135,86 +135,73 @@ private fun Header(location: String, sched: Schedule, showNext: Boolean) {
         )
         if (showNext) {
             Spacer(GlanceModifier.width(8.dp))
-            Box(
-                GlanceModifier
-                    .background(GlanceTheme.colors.primaryContainer)
-                    .cornerRadius(12.dp)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
+            val style = cellStyle(CellRole.NEXT, palette)
+            StyledBox(style, palette, fillContent = false) {
                 Text(
                     "Sıradaki: ${sched.nextType.label} ${sched.nextAt.format(timeFormat)}",
                     maxLines = 1,
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onPrimaryContainer,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style = TextStyle(color = style.value, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    modifier = GlanceModifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }
     }
 }
 
-/** Hücre renkleri: şu anki vakit dolgun, sıradaki vurgulu, diğerleri sade. */
-private data class CellColors(val container: ColorProvider, val label: ColorProvider, val time: ColorProvider)
-
 @Composable
-private fun cellColors(type: PrayerType, sched: Schedule): CellColors {
-    val c = GlanceTheme.colors
-    val isNextToday = sched.nextType == type && sched.nextAt.toLocalDate() == sched.today.date
-    return when {
-        type == sched.current -> CellColors(c.secondaryContainer, c.onSecondaryContainer, c.onSecondaryContainer)
-        isNextToday -> CellColors(c.surfaceVariant, c.primary, c.primary)
-        else -> CellColors(c.surfaceVariant, c.onSurfaceVariant, c.onSurface)
-    }
-}
-
-@Composable
-private fun Cell(prayer: PrayerTime, sched: Schedule, modifier: GlanceModifier, timeSize: Int = 16) {
-    val colors = cellColors(prayer.type, sched)
-    Column(
-        modifier = modifier
-            .background(colors.container)
-            .cornerRadius(16.dp)
-            .padding(vertical = 6.dp, horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            prayer.type.label,
-            maxLines = 1,
-            style = TextStyle(color = colors.label, fontSize = 12.sp, textAlign = TextAlign.Center),
-        )
-        Text(
-            prayer.time.format(timeFormat),
-            maxLines = 1,
-            style = TextStyle(
-                color = colors.time,
-                fontSize = timeSize.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun RowLayout(times: List<PrayerTime>, sched: Schedule) {
-    Row(GlanceModifier.fillMaxSize()) {
-        times.forEachIndexed { i, prayer ->
-            Cell(prayer, sched, GlanceModifier.defaultWeight().fillMaxHeight())
-            if (i != times.lastIndex) Spacer(GlanceModifier.width(4.dp))
+private fun Cell(prayer: PrayerTime, sched: Schedule, palette: WidgetPalette, modifier: GlanceModifier, timeSize: Int = 16) {
+    val role = roleOf(prayer.type, sched)
+    val style = cellStyle(role, palette)
+    val emphasized = role != CellRole.OTHER
+    StyledBox(style, palette, modifier) {
+        Column(
+            modifier = GlanceModifier.fillMaxSize().padding(vertical = 6.dp, horizontal = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                prayer.type.label,
+                maxLines = 1,
+                style = TextStyle(
+                    color = style.label,
+                    fontSize = 12.sp,
+                    fontWeight = if (emphasized) FontWeight.Medium else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                ),
+            )
+            Text(
+                prayer.time.format(timeFormat),
+                maxLines = 1,
+                style = TextStyle(
+                    color = style.value,
+                    fontSize = timeSize.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                ),
+            )
         }
     }
 }
 
 @Composable
-private fun GridLayout(times: List<PrayerTime>, sched: Schedule) {
+private fun RowLayout(times: List<PrayerTime>, sched: Schedule, palette: WidgetPalette) {
+    // Glance bir Row/Column'da en fazla 10 öğe çizer: araları Spacer yerine kapsayıcı boşluğuyla açılır
+    Row(GlanceModifier.fillMaxSize()) {
+        times.forEachIndexed { i, prayer ->
+            Box(GlanceModifier.defaultWeight().fillMaxHeight().padding(start = if (i == 0) 0.dp else 4.dp)) {
+                Cell(prayer, sched, palette, GlanceModifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridLayout(times: List<PrayerTime>, sched: Schedule, palette: WidgetPalette) {
     Column(GlanceModifier.fillMaxSize()) {
         times.chunked(3).forEachIndexed { r, rowTimes ->
             Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
                 rowTimes.forEachIndexed { i, prayer ->
-                    Cell(prayer, sched, GlanceModifier.defaultWeight().fillMaxHeight(), timeSize = 14)
+                    Cell(prayer, sched, palette, GlanceModifier.defaultWeight().fillMaxHeight(), timeSize = 14)
                     if (i != rowTimes.lastIndex) Spacer(GlanceModifier.width(4.dp))
                 }
             }
@@ -224,32 +211,35 @@ private fun GridLayout(times: List<PrayerTime>, sched: Schedule) {
 }
 
 @Composable
-private fun ListLayout(times: List<PrayerTime>, sched: Schedule) {
+private fun ListLayout(times: List<PrayerTime>, sched: Schedule, palette: WidgetPalette) {
     Column(GlanceModifier.fillMaxSize()) {
         times.forEachIndexed { i, prayer ->
-            val colors = cellColors(prayer.type, sched)
-            Row(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .defaultWeight()
-                    .background(colors.container)
-                    .cornerRadius(if (prayer.type == sched.current) 16.dp else 10.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    prayer.type.label,
-                    maxLines = 1,
-                    style = TextStyle(color = colors.label, fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                    modifier = GlanceModifier.defaultWeight(),
-                )
-                Text(
-                    prayer.time.format(timeFormat),
-                    maxLines = 1,
-                    style = TextStyle(color = colors.time, fontSize = 16.sp, fontWeight = FontWeight.Bold),
-                )
+            val role = roleOf(prayer.type, sched)
+            val style = cellStyle(role, palette)
+            Box(GlanceModifier.fillMaxWidth().defaultWeight().padding(top = if (i == 0) 0.dp else 3.dp)) {
+                StyledBox(style, palette, GlanceModifier.fillMaxSize()) {
+                    Row(
+                        modifier = GlanceModifier.fillMaxSize().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            prayer.type.label,
+                            maxLines = 1,
+                            style = TextStyle(
+                                color = style.label,
+                                fontSize = 14.sp,
+                                fontWeight = if (role != CellRole.OTHER) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            modifier = GlanceModifier.defaultWeight(),
+                        )
+                        Text(
+                            prayer.time.format(timeFormat),
+                            maxLines = 1,
+                            style = TextStyle(color = style.value, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
             }
-            if (i != times.lastIndex) Spacer(GlanceModifier.height(3.dp))
         }
     }
 }

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Namaz Vakitleri</string>
-    <string name="widget_description">Bugünün namaz vakitleri ve sıradaki vakit</string>
+    <string name="widget_daily_label">Günün Vakitleri</string>
+    <string name="widget_daily_description">Bugünün tüm namaz vakitleri; şu anki ve sıradaki vakit vurgulu</string>
+    <string name="widget_next_label">Vakit Sayacı</string>
+    <string name="widget_next_description">Şu anki vakit, sıradaki vakit ve kalan süre</string>
+    <string name="widget_config_label">Widget görünümü</string>
 </resources>

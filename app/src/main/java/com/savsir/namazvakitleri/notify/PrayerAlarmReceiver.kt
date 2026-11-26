@@ -4,9 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.savsir.namazvakitleri.data.PrayerType
-import com.savsir.namazvakitleri.widget.PrayerWidget
 import com.savsir.namazvakitleri.widget.PrayerWidgetReceiver
-import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,7 +41,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 BackgroundRefresh.run(context)
                 PrayerScheduler.reschedule(context)
                 // Arka planda veri yenilendiyse widget da güncellensin
-                if (PrayerWidgetReceiver.hasWidgets(context)) PrayerWidget().updateAll(context)
+                PrayerWidgetReceiver.updateAllWidgets(context)
             } finally {
                 pending.finish()
             }
