@@ -24,8 +24,11 @@ class PrayerWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        // İlk eklemede vakit geçişi alarmını kur
+        // İlk eklemede vakit geçişi alarmını kur; saatlik sistem güncellemesinde de alarm kaybolduysa
+        // yeniden kurulur ve widget doğrudan çizilir (Glance'in WorkManager yolu gecikebiliyor)
         PrayerScheduler.reschedule(context)
+        // goAsync() Glance'in onUpdate'inde zaten alındı; ikinci çağrı null döner
+        refresh(context)
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -112,6 +115,7 @@ class NextPrayerWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
         PrayerScheduler.reschedule(context)
+        PrayerWidgetReceiver.refresh(context)
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -132,6 +136,10 @@ class WidgetTickReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                // Önce eldeki veriyle çiz ve sıradaki alarmı kur: arka plan yenilemesi (ağ/konum)
+                // takılır ya da süreç öldürülürse widget eski vakitte kalmasın, alarm zinciri kopmasın
+                PrayerScheduler.reschedule(app)
+                PrayerWidgetReceiver.updateAllWidgets(app)
                 // "Her zaman izin ver" açıksa seyahatte widget yeni yerin vakitlerine geçer
                 BackgroundRefresh.run(app)
                 PrayerScheduler.reschedule(app)

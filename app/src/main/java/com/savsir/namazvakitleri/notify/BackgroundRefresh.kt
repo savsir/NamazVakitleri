@@ -10,6 +10,10 @@ import com.savsir.namazvakitleri.data.LocationProvider
 import com.savsir.namazvakitleri.data.LocationStore
 import com.savsir.namazvakitleri.data.PrayerRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -30,26 +34,33 @@ object BackgroundRefresh {
                 PackageManager.PERMISSION_GRANTED
             )
 
-    /** goAsync() süresini aşmamak için en fazla ~8 sn çalışır; hatalar sessizce yutulur. */
+    /**
+     * goAsync() süresini aşmamak için en fazla ~8 sn bekler; hatalar sessizce yutulur.
+     * Ağ çağrıları (HttpURLConnection) iptale tepki vermediğinden iş ayrı bir kapsamda yürütülür ve
+     * yalnızca beklemesi zaman aşımına uğrar; aksi halde withTimeoutOrNull 35 sn'ye kadar takılıyordu.
+     */
     suspend fun run(context: Context) {
         val app = context.applicationContext
+        val work = CoroutineScope(SupervisorJob() + Dispatchers.IO).async { refresh(app) }
+        withTimeoutOrNull(8_000) { work.await() }
+    }
+
+    private suspend fun refresh(app: Context) {
         val repository = PrayerRepository(app)
-        withTimeoutOrNull(8_000) {
-            try {
-                val config = LocationStore(app).current
-                when (val primary = config.effectivePrimaryId) {
-                    null -> Unit
-                    // Ana konum sabit bir şehirse konum gerekmez
-                    LocationConfig.GPS_ID ->
-                        if (hasBackgroundLocation(app)) repository.load(LocationProvider(app).current())
-                        else repository.refreshStoredLocation()
-                    else -> config.cities.firstOrNull { it.ilceId == primary }?.let { repository.loadCity(it) }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // İnternet/konum yok: kayıtlı veriyle devam
+        try {
+            val config = LocationStore(app).current
+            when (val primary = config.effectivePrimaryId) {
+                null -> Unit
+                // Ana konum sabit bir şehirse konum gerekmez
+                LocationConfig.GPS_ID ->
+                    if (hasBackgroundLocation(app)) repository.load(LocationProvider(app).current())
+                    else repository.refreshStoredLocation()
+                else -> config.cities.firstOrNull { it.ilceId == primary }?.let { repository.loadCity(it) }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // İnternet/konum yok: kayıtlı veriyle devam
         }
     }
 }

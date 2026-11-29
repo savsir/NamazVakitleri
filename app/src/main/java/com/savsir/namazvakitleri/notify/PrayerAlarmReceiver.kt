@@ -38,6 +38,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                // Bildirim vakti widget'ın vakit geçişiyle aynı an: önce eldeki veriyle çiz
+                PrayerWidgetReceiver.updateAllWidgets(context)
                 BackgroundRefresh.run(context)
                 PrayerScheduler.reschedule(context)
                 // Arka planda veri yenilendiyse widget da güncellensin
