@@ -54,15 +54,31 @@ import java.time.LocalDateTime
 class NextPrayerWidget : GlanceAppWidget() {
 
     companion object {
-        /** 2×1 / 3×1 / 4×1: yan yana iki kısa kutu */
+        /** 1×1 (ve 1×N): yalnızca geri sayım kutusu */
+        private val TINY = DpSize(40.dp, 40.dp)
+        /** 2×1: yan yana iki dar kutu, bilgiler alt alta satırlarda */
         private val SMALL = DpSize(110.dp, 40.dp)
+        /** 3×1 / 4×1: yan yana iki kısa kutu, bilgiler "ad · saat" olarak tek satırda */
+        private val SMALL_WIDE = DpSize(220.dp, 40.dp)
         /** 2×2 / 3×2: konum başlığı, alt alta iki kutu */
         private val STACKED = DpSize(110.dp, 110.dp)
         /** 4×2 ve üzeri: konum başlığı, yan yana iki büyük kutu */
         private val WIDE = DpSize(250.dp, 110.dp)
+
+        /**
+         * Her biri ayrı çizilip boyut eşlemeli tek görünümde birleştirilir
+         * (bkz. [PrayerWidgetReceiver.pushNow]); başlatıcı sürüklerken uygun olanı kendisi seçer.
+         */
+        val BREAKPOINTS = listOf(TINY, SMALL, SMALL_WIDE, STACKED, WIDE)
     }
 
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, STACKED, WIDE))
+    /**
+     * Glance'in Responsive modu kullanılmıyor: o modda tüm boyutlar aynı kök düzeni paylaşıyor ve
+     * Honor başlatıcısı boyut değişince yeni düzeni eski görünümün üzerine uygulayıp widget'ı boş
+     * bırakıyordu. Boyutlar [BREAKPOINTS] ile ayrı ayrı çiziliyor; bu değer yalnızca bir boyut
+     * verilmeden çizilirse (ör. ileride Glance'in kendi yolu) geçerli olur.
+     */
+    override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
@@ -85,21 +101,37 @@ class NextPrayerWidget : GlanceAppWidget() {
 private fun NextPrayerContent(data: PrayerData?, now: LocalDateTime, palette: WidgetPalette) {
     val size = LocalSize.current
     val sched = data?.let { schedule(it, now) }
-    val tall = size.height >= 110.dp
+    val tiny = size.width < 110.dp
+    val tall = !tiny && size.height >= 110.dp
+    // 2×1: kutular "Şu an · 05:30" gibi birleşik satırlar için fazla dar, satırlar bölünür
+    val narrow = !tiny && !tall && size.width < 220.dp
 
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
             .appWidgetBackground()
             .background(palette.fill(GlanceTheme.colors.widgetBackground))
-            .cornerRadius(if (tall) 28.dp else 22.dp)
-            .padding(if (tall) 12.dp else 6.dp)
+            // 1×1'de dış yarıçap = kutu yarıçapı (CELL_RADIUS) + iç boşluk: iki köşe eş merkezli olur
+            .cornerRadius(
+                when {
+                    tall -> 28.dp
+                    tiny -> CELL_RADIUS + 4.dp
+                    else -> 22.dp
+                },
+            )
+            .padding(
+                when {
+                    tall -> 12.dp
+                    tiny -> 4.dp
+                    else -> 6.dp
+                },
+            )
             .clickable(actionStartActivity<MainActivity>()),
     ) {
         if (data == null || sched == null) {
             Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "Vakitleri görmek için uygulamayı açın",
+                    if (tiny) "Uygulamayı açın" else "Vakitleri görmek için uygulamayı açın",
                     style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 12.sp, textAlign = TextAlign.Center),
                 )
             }
@@ -107,6 +139,12 @@ private fun NextPrayerContent(data: PrayerData?, now: LocalDateTime, palette: Wi
         }
 
         when {
+            tiny -> CountdownOnlyBox(sched, palette, GlanceModifier.fillMaxSize())
+            narrow -> Row(GlanceModifier.fillMaxSize()) {
+                NarrowCurrentBox(sched, palette, GlanceModifier.defaultWeight().fillMaxHeight())
+                Spacer(GlanceModifier.width(4.dp))
+                CountdownOnlyBox(sched, palette, GlanceModifier.defaultWeight().fillMaxHeight())
+            }
             !tall -> Row(GlanceModifier.fillMaxSize()) {
                 CurrentBox(sched, palette, compact = true, GlanceModifier.defaultWeight().fillMaxHeight())
                 Spacer(GlanceModifier.width(6.dp))
@@ -192,6 +230,41 @@ private fun NextBox(sched: Schedule, palette: WidgetPalette, compact: Boolean, m
                 BigLine(sched.nextType.label, style, 22)
                 Countdown(sched.nextAt, style.value, palette, textSizeSp = 14f, format = "%s kaldı")
             }
+        }
+    }
+}
+
+/** 2×1 için: şu anki vakit; etiket, ad ve saat ayrı satırlarda ki dar kutuya sığsın. */
+@Composable
+private fun NarrowCurrentBox(sched: Schedule, palette: WidgetPalette, modifier: GlanceModifier) {
+    val style = cellStyle(CellRole.CURRENT, palette)
+    val type = sched.current ?: PrayerType.YATSI
+    StyledBox(style, palette, modifier) {
+        Column(
+            GlanceModifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SmallLine("Şu an", style, size = 10)
+            BigLine(type.label, style, 13)
+            SmallLine(sched.previousAt.format(timeFormat), style, size = 10)
+        }
+    }
+}
+
+/** 1×1 ve 2×1 için: sıradaki vaktin adı, saati ve ona kalan süre, başka bir şey yok. */
+@Composable
+private fun CountdownOnlyBox(sched: Schedule, palette: WidgetPalette, modifier: GlanceModifier) {
+    val style = cellStyle(CellRole.NEXT, palette)
+    StyledBox(style, palette, modifier) {
+        Column(
+            GlanceModifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SmallLine(sched.nextType.label, style, size = 11)
+            SmallLine(sched.nextAt.format(timeFormat), style, size = 10)
+            Countdown(sched.nextAt, style.value, palette, textSizeSp = 13f)
         }
     }
 }

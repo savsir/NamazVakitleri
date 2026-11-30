@@ -6,7 +6,7 @@
     android:widgetFeatures="reconfigurable|configuration_optional"
     android:minWidth="180dp"
     android:minHeight="40dp"
-    android:minResizeWidth="110dp"
+    android:minResizeWidth="40dp"
     android:minResizeHeight="40dp"
     android:targetCellWidth="3"
     android:targetCellHeight="1"
