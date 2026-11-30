@@ -74,7 +74,7 @@ class NextPrayerWidget : GlanceAppWidget() {
                     val ctx = LocalContext.current
                     val data = PrayerRepository(ctx).primaryCached()
                     val palette = WidgetPalette(ctx, WidgetPrefs.opacity(ctx, appWidgetId))
-                    NextPrayerContent(data, LocalDateTime.now(), palette)
+                    NextPrayerContent(data, WidgetClock.now(), palette)
                 }
             }
         }
@@ -110,7 +110,7 @@ private fun NextPrayerContent(data: PrayerData?, now: LocalDateTime, palette: Wi
             !tall -> Row(GlanceModifier.fillMaxSize()) {
                 CurrentBox(sched, palette, compact = true, GlanceModifier.defaultWeight().fillMaxHeight())
                 Spacer(GlanceModifier.width(6.dp))
-                NextBox(sched, now, palette, compact = true, GlanceModifier.defaultWeight().fillMaxHeight())
+                NextBox(sched, palette, compact = true, GlanceModifier.defaultWeight().fillMaxHeight())
             }
             size.width >= 250.dp -> {
                 LocationHeader(data.locationName)
@@ -118,7 +118,7 @@ private fun NextPrayerContent(data: PrayerData?, now: LocalDateTime, palette: Wi
                 Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
                     CurrentBox(sched, palette, compact = false, GlanceModifier.defaultWeight().fillMaxHeight())
                     Spacer(GlanceModifier.width(8.dp))
-                    NextBox(sched, now, palette, compact = false, GlanceModifier.defaultWeight().fillMaxHeight())
+                    NextBox(sched, palette, compact = false, GlanceModifier.defaultWeight().fillMaxHeight())
                 }
             }
             else -> {
@@ -127,7 +127,7 @@ private fun NextPrayerContent(data: PrayerData?, now: LocalDateTime, palette: Wi
                 Column(GlanceModifier.fillMaxWidth().defaultWeight()) {
                     CurrentBox(sched, palette, compact = true, GlanceModifier.fillMaxWidth().defaultWeight())
                     Spacer(GlanceModifier.height(6.dp))
-                    NextBox(sched, now, palette, compact = true, GlanceModifier.fillMaxWidth().defaultWeight())
+                    NextBox(sched, palette, compact = true, GlanceModifier.fillMaxWidth().defaultWeight())
                 }
             }
         }
@@ -176,7 +176,7 @@ private fun CurrentBox(sched: Schedule, palette: WidgetPalette, compact: Boolean
 }
 
 @Composable
-private fun NextBox(sched: Schedule, now: LocalDateTime, palette: WidgetPalette, compact: Boolean, modifier: GlanceModifier) {
+private fun NextBox(sched: Schedule, palette: WidgetPalette, compact: Boolean, modifier: GlanceModifier) {
     val style = cellStyle(CellRole.NEXT, palette)
     StyledBox(style, palette, modifier) {
         Column(
@@ -186,11 +186,11 @@ private fun NextBox(sched: Schedule, now: LocalDateTime, palette: WidgetPalette,
         ) {
             if (compact) {
                 SmallLine("${sched.nextType.label} · ${sched.nextAt.format(timeFormat)}", style)
-                Countdown(sched.nextAt, now, style.value, palette, textSizeSp = 16f)
+                Countdown(sched.nextAt, style.value, palette, textSizeSp = 16f)
             } else {
                 SmallLine("Sıradaki · ${sched.nextAt.format(timeFormat)}", style)
                 BigLine(sched.nextType.label, style, 22)
-                Countdown(sched.nextAt, now, style.value, palette, textSizeSp = 14f, format = "%s kaldı")
+                Countdown(sched.nextAt, style.value, palette, textSizeSp = 14f, format = "%s kaldı")
             }
         }
     }

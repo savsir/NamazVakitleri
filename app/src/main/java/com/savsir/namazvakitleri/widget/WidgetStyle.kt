@@ -59,6 +59,31 @@ internal fun WidgetTheme(content: @Composable () -> Unit) {
  * SharedPreferences okumalarını izlemediği için yeni değer oturum kapanana dek görünmez.
  * Widget içerikleri bu sayacı izler: artırınca açık oturumlar hemen yeniden çizilir.
  */
+/**
+ * Widget'ların "şimdi"si. Vakit geçişi alarmı vakitten [LEAD_MS] önce çalar ve saati o vakte
+ * ilerletir; böylece yeni çizim vakit gelmeden hazır olur ve sayaç sıfırı geçip eksiye düşmez.
+ */
+internal object WidgetClock {
+    const val LEAD_MS = 1_500L
+
+    @Volatile
+    private var floorMillis = 0L
+
+    fun advanceTo(millis: Long) {
+        floorMillis = millis
+    }
+
+    /** İleri alınan an yalnızca yakın gelecekteyse geçerli (saat geri alınırsa takılı kalmasın). */
+    fun nowMillis(): Long {
+        val real = System.currentTimeMillis()
+        val floor = floorMillis
+        return if (floor > real && floor - real <= LEAD_MS * 2) floor else real
+    }
+
+    fun now(): LocalDateTime =
+        LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMillis()), java.time.ZoneId.systemDefault())
+}
+
 internal object WidgetSignal {
     private val _version = MutableStateFlow(0L)
     val version: StateFlow<Long> = _version.asStateFlow()
@@ -212,7 +237,6 @@ internal fun StyledBox(
 @Composable
 internal fun Countdown(
     target: LocalDateTime,
-    now: LocalDateTime,
     color: ColorProvider,
     palette: WidgetPalette,
     textSizeSp: Float,
@@ -220,7 +244,9 @@ internal fun Countdown(
     modifier: GlanceModifier = GlanceModifier,
 ) {
     val context = LocalContext.current
-    val remainingMs = Duration.between(now, target).toMillis().coerceAtLeast(0L)
+    // Gerçek saatten hesaplanır: widget vakitten biraz önce yeni vakte göre çizildiğinde de
+    // ([WidgetClock]) sayaç doğru saniyede sıfırlanır
+    val remainingMs = Duration.between(LocalDateTime.now(), target).toMillis().coerceAtLeast(0L)
     val views = RemoteViews(context.packageName, R.layout.widget_countdown).apply {
         setChronometer(R.id.countdown, SystemClock.elapsedRealtime() + remainingMs, format, true)
         setChronometerCountDown(R.id.countdown, true)

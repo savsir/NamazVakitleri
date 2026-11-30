@@ -74,7 +74,7 @@ class PrayerWidget : GlanceAppWidget() {
                     val ctx = LocalContext.current
                     val data = PrayerRepository(ctx).primaryCached()
                     val palette = WidgetPalette(ctx, WidgetPrefs.opacity(ctx, appWidgetId))
-                    WidgetContent(data, LocalDateTime.now(), palette)
+                    WidgetContent(data, WidgetClock.now(), palette)
                 }
             }
         }

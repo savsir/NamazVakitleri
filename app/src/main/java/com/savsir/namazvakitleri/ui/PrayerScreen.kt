@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Brightness5
 import androidx.compose.material.icons.rounded.CloudOff
@@ -74,6 +75,7 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -111,6 +113,7 @@ import com.savsir.namazvakitleri.data.schedule
 import com.savsir.namazvakitleri.notify.BackgroundRefresh
 import com.savsir.namazvakitleri.notify.PrayerNotifier
 import com.savsir.namazvakitleri.notify.PrayerScheduler
+import com.savsir.namazvakitleri.widget.PrayerWidgetReceiver
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.Instant
@@ -149,10 +152,12 @@ fun PrayerScreen(viewModel: MainViewModel) {
     var notificationsAllowed by remember { mutableStateOf(PrayerNotifier.canPost(context)) }
     var exactAlarmAllowed by remember { mutableStateOf(PrayerScheduler.canScheduleExact(context)) }
     var backgroundLocationAllowed by remember { mutableStateOf(BackgroundRefresh.hasBackgroundLocation(context)) }
+    var hasWidgets by remember { mutableStateOf(PrayerWidgetReceiver.hasWidgets(context)) }
     LifecycleResumeEffect(Unit) {
         backgroundLocationAllowed = BackgroundRefresh.hasBackgroundLocation(context)
         notificationsAllowed = PrayerNotifier.canPost(context)
         exactAlarmAllowed = PrayerScheduler.canScheduleExact(context)
+        hasWidgets = PrayerWidgetReceiver.hasWidgets(context)
         viewModel.rescheduleNotifications()
         onPauseOrDispose { }
     }
@@ -163,6 +168,14 @@ fun PrayerScreen(viewModel: MainViewModel) {
         notificationsAllowed = PrayerNotifier.canPost(context)
         backgroundLocationAllowed = BackgroundRefresh.hasBackgroundLocation(context)
         viewModel.onPermissionResult(result[Manifest.permission.ACCESS_COARSE_LOCATION] ?: hasLocation())
+    }
+
+    fun requestExactAlarm() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.startActivity(
+                Intent(SystemSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
+            )
+        }
     }
 
     fun openNotificationSettings() {
@@ -249,13 +262,7 @@ fun PrayerScreen(viewModel: MainViewModel) {
                 if (permissionGranted) openNotificationSettings()
                 else notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             },
-            onFixExactAlarm = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    context.startActivity(
-                        Intent(SystemSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
-                    )
-                }
-            },
+            onFixExactAlarm = ::requestExactAlarm,
         )
     }
 
@@ -371,6 +378,8 @@ fun PrayerScreen(viewModel: MainViewModel) {
                     else viewModel.refresh(id, force = true)
                 },
                 onStale = { viewModel.refresh(id) },
+                // Widget'lar vakit geçişinde tam alarmla yenilenir; izin yoksa saatlerce gecikebilir
+                onFixWidgetAlarm = if (hasWidgets && !exactAlarmAllowed) ::requestExactAlarm else null,
             )
         }
     }
@@ -457,6 +466,7 @@ private fun LocationPage(
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
     onStale: () -> Unit,
+    onFixWidgetAlarm: (() -> Unit)?,
 ) {
     val data = page.data
     val sched = remember(data, now) { data?.let { schedule(it, now) } }
@@ -494,6 +504,7 @@ private fun LocationPage(
             error = page.error,
             isGps = page.isGps,
             onRefresh = onRefresh,
+            onFixWidgetAlarm = onFixWidgetAlarm,
         )
     }
 }
@@ -509,6 +520,7 @@ private fun PrayerContent(
     error: String?,
     isGps: Boolean,
     onRefresh: () -> Unit,
+    onFixWidgetAlarm: (() -> Unit)?,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -520,6 +532,31 @@ private fun PrayerContent(
     ) {
         item(key = "header") {
             LocationHeader(data, loading, isGps, onRefresh)
+        }
+
+        if (onFixWidgetAlarm != null) {
+            item(key = "widgetAlarm") {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "Tam zamanlı alarm izni yok; widget vakit geçişlerinde geç güncellenebilir.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onFixWidgetAlarm) { Text("İzin ver") }
+                    }
+                }
+            }
         }
 
         if (error != null) {

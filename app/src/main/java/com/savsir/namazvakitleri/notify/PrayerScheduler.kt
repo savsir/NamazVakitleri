@@ -9,8 +9,9 @@ import com.savsir.namazvakitleri.data.PrayerData
 import com.savsir.namazvakitleri.data.PrayerRepository
 import com.savsir.namazvakitleri.data.PrayerType
 import com.savsir.namazvakitleri.widget.PrayerWidgetReceiver
+import com.savsir.namazvakitleri.widget.WidgetClock
 import com.savsir.namazvakitleri.widget.WidgetTickReceiver
-import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneId
 
 /**
@@ -25,6 +26,11 @@ object PrayerScheduler {
     const val EXTRA_TRIGGER_AT = "triggerAt"
     const val EXTRA_REMINDER = "reminder"
     const val EXTRA_LOCATION = "location"
+    const val EXTRA_TICK_TARGET = "tickTarget"
+    const val EXTRA_TICK_FINAL = "tickFinal"
+
+    /** Tam alarm izni yokken widget alarmının en fazla bu kadar ileriye kurulması (ara adımlar). */
+    private const val INEXACT_STEP_MS = 15 * 60_000L
 
     private data class Event(val type: PrayerType, val prayerAt: Long, val triggerAt: Long, val reminder: Boolean)
 
@@ -78,31 +84,46 @@ object PrayerScheduler {
     /**
      * Widget için ayrı alarm: bildirim ayarlarından bağımsız olarak her vakit geçişinde ve
      * gece yarısında widget'ı yeniler (vurgulanan vakit ve gün değişsin diye).
+     *
+     * Alarm vakitten [WidgetClock.LEAD_MS] önce çalar; widget yeni vakte göre o anda çizilir ve
+     * sayaç sıfırı geçip eksiye düşmez. Tam alarm izni yoksa sistem alarmı kalan sürenin büyük bir
+     * kısmı kadar (saatlerce) geciktirebildiği için alarm en fazla [INEXACT_STEP_MS] ileriye kurulur
+     * ve hedefe ara adımlarla yaklaşılır.
      */
     private fun scheduleWidgetTick(context: Context, am: AlarmManager, data: PrayerData?) {
-        val pi = PendingIntent.getBroadcast(
-            context, 1, Intent(context, WidgetTickReceiver::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val intent = Intent(context, WidgetTickReceiver::class.java)
         if (!PrayerWidgetReceiver.hasWidgets(context)) {
-            am.cancel(pi)
+            am.cancel(widgetTickIntent(context, intent))
             return
         }
         val zone = ZoneId.systemDefault()
-        val now = System.currentTimeMillis()
-        val tomorrowStart = LocalDate.now().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        // Vakitten önce çalan alarmdan kurulurken o vakit geçmiş sayılır
+        val now = WidgetClock.nowMillis()
+        val tomorrowStart = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            .plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val nextPrayer = data?.days.orEmpty().asSequence()
             .flatMap { day -> day.times.asSequence().map { day.date.atTime(it.time).atZone(zone).toInstant().toEpochMilli() } }
             .filter { it > now }
             .minOrNull()
-        val at = minOf(nextPrayer ?: Long.MAX_VALUE, tomorrowStart) + 1_000L
+        val target = minOf(nextPrayer ?: Long.MAX_VALUE, tomorrowStart)
+        val exact = canScheduleExact(context)
+        val finalAt = target - WidgetClock.LEAD_MS
+        val at = if (exact) finalAt else minOf(finalAt, System.currentTimeMillis() + INEXACT_STEP_MS)
 
-        if (canScheduleExact(context)) {
+        intent.putExtra(EXTRA_TICK_TARGET, target).putExtra(EXTRA_TICK_FINAL, at == finalAt)
+        val pi = widgetTickIntent(context, intent)
+        if (exact) {
             am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         } else {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         }
     }
+
+    private fun widgetTickIntent(context: Context, intent: Intent): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, 1, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     fun canScheduleExact(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||

@@ -132,8 +132,16 @@ class NextPrayerWidgetReceiver : GlanceAppWidgetReceiver() {
 /** Vakit geçişi / gece yarısı alarmı: widget'ları günceller ve bir sonrakini kurar. */
 class WidgetTickReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val pending = goAsync()
         val app = context.applicationContext
+        // Tam alarm izni yokken hedefe yaklaşmak için kurulan ara adım: yalnızca sıradakini kur
+        if (!intent.getBooleanExtra(PrayerScheduler.EXTRA_TICK_FINAL, true)) {
+            PrayerScheduler.reschedule(app)
+            return
+        }
+        // Alarm vakitten biraz önce çalar: widget'lar o vakte göre çizilsin
+        val target = intent.getLongExtra(PrayerScheduler.EXTRA_TICK_TARGET, 0L)
+        if (target > 0) WidgetClock.advanceTo(target)
+        val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 // Önce eldeki veriyle çiz ve sıradaki alarmı kur: arka plan yenilemesi (ağ/konum)
