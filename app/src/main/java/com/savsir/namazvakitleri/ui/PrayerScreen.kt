@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Bedtime
@@ -111,6 +112,7 @@ import com.savsir.namazvakitleri.data.PrayerType
 import com.savsir.namazvakitleri.data.Schedule
 import com.savsir.namazvakitleri.data.schedule
 import com.savsir.namazvakitleri.notify.BackgroundRefresh
+import com.savsir.namazvakitleri.notify.BackgroundRestrictions
 import com.savsir.namazvakitleri.notify.PrayerNotifier
 import com.savsir.namazvakitleri.notify.PrayerScheduler
 import com.savsir.namazvakitleri.widget.PrayerWidgetReceiver
@@ -153,11 +155,14 @@ fun PrayerScreen(viewModel: MainViewModel) {
     var exactAlarmAllowed by remember { mutableStateOf(PrayerScheduler.canScheduleExact(context)) }
     var backgroundLocationAllowed by remember { mutableStateOf(BackgroundRefresh.hasBackgroundLocation(context)) }
     var hasWidgets by remember { mutableStateOf(PrayerWidgetReceiver.hasWidgets(context)) }
+    var batteryUnrestricted by remember { mutableStateOf(BackgroundRestrictions.isIgnoringBatteryOptimizations(context)) }
+    var vendorHintDismissed by remember { mutableStateOf(BackgroundRestrictions.isVendorHintDismissed(context)) }
     LifecycleResumeEffect(Unit) {
         backgroundLocationAllowed = BackgroundRefresh.hasBackgroundLocation(context)
         notificationsAllowed = PrayerNotifier.canPost(context)
         exactAlarmAllowed = PrayerScheduler.canScheduleExact(context)
         hasWidgets = PrayerWidgetReceiver.hasWidgets(context)
+        batteryUnrestricted = BackgroundRestrictions.isIgnoringBatteryOptimizations(context)
         viewModel.rescheduleNotifications()
         onPauseOrDispose { }
     }
@@ -360,6 +365,28 @@ fun PrayerScreen(viewModel: MainViewModel) {
             return@Scaffold
         }
 
+        // Widget ya da bildirim varsa uygulama arka planda alarmla uyanmak zorunda; pil optimizasyonu
+        // ve üreticinin dondurması bu alarmları saatlerce bekletebiliyor
+        val vendor = BackgroundRestrictions.vendor
+        val vendorPending = vendor != null && !vendorHintDismissed
+        val backgroundHint = if ((hasWidgets || settings.enabled) && (!batteryUnrestricted || vendorPending)) {
+            BackgroundHint(
+                vendorInstructions = vendor?.instructions?.takeIf { vendorPending },
+                onBattery = if (batteryUnrestricted) null else {
+                    { BackgroundRestrictions.requestIgnoreBatteryOptimizations(context) }
+                },
+                onVendor = if (vendorPending) {
+                    { BackgroundRestrictions.openVendorSettings(context) }
+                } else null,
+                onDismiss = if (vendorPending) {
+                    {
+                        BackgroundRestrictions.dismissVendorHint(context)
+                        vendorHintDismissed = true
+                    }
+                } else null,
+            )
+        } else null
+
         HorizontalPager(
             state = pagerState,
             key = { index -> currentIds.getOrElse(index) { "?$index" } },
@@ -380,6 +407,7 @@ fun PrayerScreen(viewModel: MainViewModel) {
                 onStale = { viewModel.refresh(id) },
                 // Widget'lar vakit geçişinde tam alarmla yenilenir; izin yoksa saatlerce gecikebilir
                 onFixWidgetAlarm = if (hasWidgets && !exactAlarmAllowed) ::requestExactAlarm else null,
+                backgroundHint = backgroundHint,
             )
         }
     }
@@ -467,6 +495,7 @@ private fun LocationPage(
     onRefresh: () -> Unit,
     onStale: () -> Unit,
     onFixWidgetAlarm: (() -> Unit)?,
+    backgroundHint: BackgroundHint?,
 ) {
     val data = page.data
     val sched = remember(data, now) { data?.let { schedule(it, now) } }
@@ -505,6 +534,7 @@ private fun LocationPage(
             isGps = page.isGps,
             onRefresh = onRefresh,
             onFixWidgetAlarm = onFixWidgetAlarm,
+            backgroundHint = backgroundHint,
         )
     }
 }
@@ -521,6 +551,7 @@ private fun PrayerContent(
     isGps: Boolean,
     onRefresh: () -> Unit,
     onFixWidgetAlarm: (() -> Unit)?,
+    backgroundHint: BackgroundHint?,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -557,6 +588,10 @@ private fun PrayerContent(
                     }
                 }
             }
+        }
+
+        if (backgroundHint != null) {
+            item(key = "background") { BackgroundBanner(backgroundHint) }
         }
 
         if (error != null) {
@@ -934,5 +969,54 @@ private fun CenteredMessage(
         )
         Spacer(Modifier.height(24.dp))
         Button(onClick = onAction) { Text(action) }
+    }
+}
+
+/** Arka plan kısıtlaması uyarısı; null olan eylemin düğmesi gösterilmez. */
+private class BackgroundHint(
+    val vendorInstructions: String?,
+    val onBattery: (() -> Unit)?,
+    val onVendor: (() -> Unit)?,
+    val onDismiss: (() -> Unit)?,
+)
+
+@Composable
+private fun BackgroundBanner(hint: BackgroundHint) {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
+                Icon(Icons.Rounded.BatteryAlert, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Arka planda çalışma kısıtlı olabilir",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                buildString {
+                    append("Telefon uygulamayı arka planda durdurursa widget vakit geçişlerinde güncellenmez ")
+                    append("ve bildirimler gecikir.")
+                    if (hint.onBattery != null) append(" Pil optimizasyonunu yoksayın.")
+                    hint.vendorInstructions?.let { append(" Ayrıca üretici ayarlarında: ").append(it) }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                hint.onDismiss?.let { TextButton(onClick = it) { Text("Yaptım") } }
+                hint.onVendor?.let { TextButton(onClick = it) { Text("Üretici ayarı") } }
+                hint.onBattery?.let { TextButton(onClick = it) { Text("Pil optimizasyonu") } }
+            }
+        }
     }
 }
