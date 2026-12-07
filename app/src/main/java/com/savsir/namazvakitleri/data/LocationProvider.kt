@@ -9,6 +9,7 @@ import android.os.Build
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
@@ -48,14 +49,23 @@ class LocationProvider(private val context: Context) {
 
     /** Adres çözümlemeden yalnızca koordinatlar (ör. kıble pusulası için). */
     @SuppressLint("MissingPermission")
-    suspend fun coordinates(): Location =
-        runCatching {
+    suspend fun coordinates(): Location {
+        val cts = CancellationTokenSource()
+        val current = try {
             fused.getCurrentLocation(
                 Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                CancellationTokenSource().token,
+                cts.token,
             ).await()
-        }.getOrNull() ?: fused.lastLocation.await()
-        ?: error("Konum alınamadı. Konum servislerinin açık olduğundan emin olun.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            cts.cancel()
+        }
+        return current ?: fused.lastLocation.await()
+            ?: error("Konum alınamadı. Konum servislerinin açık olduğundan emin olun.")
+    }
 
     suspend fun current(): UserLocation {
         val location = coordinates()
