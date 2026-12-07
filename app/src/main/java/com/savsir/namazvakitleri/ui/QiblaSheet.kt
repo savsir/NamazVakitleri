@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -60,11 +61,11 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -75,10 +76,12 @@ import com.savsir.namazvakitleri.data.Qibla
 import com.savsir.namazvakitleri.data.QiblaLocation
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Kıble yönüne bu kadar derece yakınken "yöndesiniz" sayılır. */
 private const val ALIGN_TOLERANCE = 3f
+private const val ALIGN_EXIT_TOLERANCE = 5.5f
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -170,7 +173,14 @@ private fun QiblaCompass(location: QiblaLocation) {
     val heading = compass.heading
     // Telefonun baktığı yöne göre kıblenin açısı (-180..180, pozitif: sağda)
     val offset = ((qibla - heading) % 360f + 540f) % 360f - 180f
-    val aligned = abs(offset) <= ALIGN_TOLERANCE
+    var aligned by remember { mutableStateOf(false) }
+    LaunchedEffect(qibla) {
+        snapshotFlow { ((qibla - compass.heading) % 360f + 540f) % 360f - 180f }
+            .collect { currentOffset ->
+                val next = if (aligned) abs(currentOffset) <= ALIGN_EXIT_TOLERANCE else abs(currentOffset) <= ALIGN_TOLERANCE
+                if (next != aligned) aligned = next
+            }
+    }
 
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(aligned) {
@@ -186,6 +196,9 @@ private fun QiblaCompass(location: QiblaLocation) {
     CompassDial(
         heading = heading,
         qibla = qibla,
+        pitchDeg = compass.pitchDeg,
+        rollDeg = compass.rollDeg,
+        isTilted = compass.isTilted,
         accent = accent,
         dialColor = dialColor,
         modifier = Modifier
@@ -212,6 +225,9 @@ private fun QiblaCompass(location: QiblaLocation) {
 
     AnimatedVisibility(compass.needsCalibration) {
         Notice("Pusula hassasiyeti düşük. Telefonu havada 8 çizer gibi birkaç kez hareket ettirin.")
+    }
+    AnimatedVisibility(compass.isTilted) {
+        Notice("Doğru ölçüm için telefonu yere paralel tutun.")
     }
     if (location.fromCache) {
         Notice("Güncel konum alınamadı; son kayıtlı konumunuza göre hesaplandı.")
@@ -248,6 +264,9 @@ private fun Notice(text: String) {
 private fun CompassDial(
     heading: Float,
     qibla: Float,
+    pitchDeg: Float,
+    rollDeg: Float,
+    isTilted: Boolean,
     accent: Color,
     dialColor: Color,
     modifier: Modifier = Modifier,
@@ -255,6 +274,23 @@ private fun CompassDial(
     val colors = MaterialTheme.colorScheme
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    val density = LocalDensity.current
+    val cardinalLabels = remember(
+        textMeasurer,
+        labelStyle,
+        colors.error,
+        colors.onSurface,
+        density.density,
+        density.fontScale,
+    ) {
+        listOf("K" to 0f, "D" to 90f, "G" to 180f, "B" to 270f).map { (label, deg) ->
+            val style = labelStyle.copy(
+                color = if (deg == 0f) colors.error else colors.onSurface,
+                fontSize = 18.sp,
+            )
+            deg to textMeasurer.measure(label, style)
+        }
+    }
 
     Canvas(modifier) {
         val radius = size.minDimension / 2f
@@ -286,12 +322,8 @@ private fun CompassDial(
                     )
                 }
             }
-            listOf("K" to 0f, "D" to 90f, "G" to 180f, "B" to 270f).forEach { (label, deg) ->
-                drawLabel(
-                    textMeasurer, label,
-                    labelStyle.copy(color = if (deg == 0f) colors.error else colors.onSurface),
-                    center, radius * 0.66f, deg,
-                )
+            cardinalLabels.forEach { (deg, layout) ->
+                drawLabel(layout, center, radius * 0.66f, deg)
             }
 
             // Kadran üzerinde Kâbe işareti
@@ -313,19 +345,36 @@ private fun CompassDial(
         }
         drawCircle(colors.surface, radius = radius * 0.05f, center = center)
         drawCircle(accent, radius = radius * 0.05f, center = center, style = Stroke(2.dp.toPx()))
+
+        // Yataylık göstergesi (su terazisi halkası ve kabarcık noktası)
+        val levelTint = if (isTilted) colors.error else accent.copy(alpha = 0.5f)
+        drawCircle(
+            color = levelTint,
+            radius = radius * 0.14f,
+            center = center,
+            style = Stroke(1.5.dp.toPx()),
+        )
+        val maxBubbleOffset = radius * 0.10f
+        val rawDx = (-rollDeg / 45f) * maxBubbleOffset
+        val rawDy = (pitchDeg / 45f) * maxBubbleOffset
+        val dist = hypot(rawDx, rawDy)
+        val scale = if (dist > maxBubbleOffset) maxBubbleOffset / dist else 1f
+        val bubbleCenter = Offset(center.x + rawDx * scale, center.y + rawDy * scale)
+        drawCircle(
+            color = levelTint,
+            radius = 3.5.dp.toPx(),
+            center = bubbleCenter,
+        )
     }
 }
 
 /** Yön harfini kadran üzerinde, üstü dışa bakacak şekilde çizer. */
 private fun DrawScope.drawLabel(
-    measurer: TextMeasurer,
-    text: String,
-    style: TextStyle,
+    layout: TextLayoutResult,
     center: Offset,
     distance: Float,
     deg: Float,
 ) {
-    val layout = measurer.measure(text, style.copy(fontSize = 18.sp))
     val rad = Math.toRadians(deg.toDouble())
     val x = center.x + distance * kotlin.math.sin(rad).toFloat()
     val y = center.y - distance * kotlin.math.cos(rad).toFloat()
@@ -354,10 +403,14 @@ private class CompassState {
     var available by mutableStateOf(true)
     /** Coğrafi kuzeye göre telefonun baktığı yön; 360'ı aşabilir (sarma yok, animasyon zıplamasın diye). */
     var heading by mutableFloatStateOf(0f)
+    var pitchDeg by mutableFloatStateOf(0f)
+    var rollDeg by mutableFloatStateOf(0f)
     var accuracy by mutableIntStateOf(SensorManager.SENSOR_STATUS_ACCURACY_HIGH)
     val needsCalibration: Boolean
         get() = accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
             accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
+    val isTilted: Boolean
+        get() = abs(pitchDeg) > 30f || abs(rollDeg) > 30f
 }
 
 @Composable
@@ -416,15 +469,21 @@ private fun rememberCompassHeading(location: QiblaLocation): CompassState {
             }
             // Manyetik kuzey -> coğrafi kuzey
             val target = Math.toDegrees(orientation[0].toDouble()).toFloat() + declination
+            val rawPitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
+            val rawRoll = Math.toDegrees(orientation[2].toDouble()).toFloat()
 
             if (!initialized) {
                 state.heading = (target + 360f) % 360f
+                state.pitchDeg = rawPitch
+                state.rollDeg = rawRoll
                 initialized = true
                 return
             }
             // En kısa yoldan, yumuşatarak yaklaş
             val delta = ((target - state.heading) % 360f + 540f) % 360f - 180f
             state.heading += delta * 0.15f
+            state.pitchDeg += (rawPitch - state.pitchDeg) * 0.15f
+            state.rollDeg += (rawRoll - state.rollDeg) * 0.15f
         }
 
         val listener = object : SensorEventListener {
