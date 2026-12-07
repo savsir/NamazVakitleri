@@ -18,7 +18,6 @@ data class PrayerTime(val type: PrayerType, val time: LocalTime)
 
 data class PrayerDay(
     val date: LocalDate,
-    val hijri: String?,
     val times: List<PrayerTime>,
 ) {
     fun at(type: PrayerType): LocalDateTime = date.atTime(times.first { it.type == type }.time)
@@ -30,6 +29,7 @@ data class PrayerData(
     val days: List<PrayerDay>,
     /** Verinin internetten en son çekildiği an (epoch ms). */
     val updatedAt: Long = 0L,
+    val matchedDistrict: String? = null,
 ) {
     fun day(date: LocalDate): PrayerDay? = days.firstOrNull { it.date == date }
 
@@ -39,7 +39,7 @@ data class PrayerData(
 
 /** Cihazda saklanan biçim. Vakitler [PrayerType] sırasıyla "HH:mm" olarak tutulur. */
 @Serializable
-data class CachedDay(val date: String, val hijri: String? = null, val times: List<String>)
+data class CachedDay(val date: String, val times: List<String>)
 
 @Serializable
 data class CachedData(
@@ -50,16 +50,15 @@ data class CachedData(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val updatedAt: Long = 0L,
+    val matchedDistrict: String? = null,
 )
 
 fun CachedDay.toDomain() = PrayerDay(
     date = LocalDate.parse(date),
-    hijri = hijri,
     times = PrayerType.entries.zip(times).map { (type, t) -> PrayerTime(type, LocalTime.parse(t)) },
 )
 
 fun PrayerDay.toCached() = CachedDay(
     date = date.toString(),
-    hijri = hijri,
     times = times.map { it.time.toString() },
 )

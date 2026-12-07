@@ -2,11 +2,10 @@ package com.savsir.namazvakitleri.data
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import java.text.Normalizer
 import java.time.LocalDate
+import java.time.YearMonth
 import java.util.Locale
 
 class PrayerRepository(context: Context) {
@@ -32,6 +31,17 @@ class PrayerRepository(context: Context) {
         null -> null
         LocationConfig.GPS_ID -> cached()
         else -> cachedCity(id)
+    }
+
+    /** Belirli bir konum kimliğinin kayıtlı verileri; bulunamazsa ana konuma düşer. */
+    fun cachedFor(locationId: String?): PrayerData? {
+        if (locationId == null) return primaryCached()
+        val config = LocationStore(appContext).current
+        return when {
+            locationId == LocationConfig.GPS_ID -> if (config.useGps) cached() ?: primaryCached() else primaryCached()
+            config.cities.any { it.ilceId == locationId } -> cachedCity(locationId) ?: primaryCached()
+            else -> primaryCached()
+        }
     }
 
     /**
@@ -82,7 +92,7 @@ class PrayerRepository(context: Context) {
         }
         val sameLocation = cache != null && cache.locationKey == key
 
-        if (!force && sameLocation && cache!!.covers(today, MIN_DAYS_AHEAD)) {
+        if (!force && sameLocation && cache.covers(today, MIN_DAYS_AHEAD)) {
             return cache.toDomain()
         }
 
@@ -93,7 +103,7 @@ class PrayerRepository(context: Context) {
         } catch (e: Exception) {
             // Bağlantı yok: aynı yerdeysek kayıtlı veriyle sessizce devam et.
             // Elle yenilemede ise hatayı ilet ki kullanıcı çevrimdışı olduğunu görsün.
-            if (!force && sameLocation && cache!!.covers(today, 1)) return cache.toDomain()
+            if (!force && sameLocation && cache.covers(today, 1)) return cache.toDomain()
             throw e
         }
 
@@ -114,15 +124,12 @@ class PrayerRepository(context: Context) {
         val ilceId = prefs.getString("ilce_${cache.locationKey}", null)
         val diyanet = ilceId?.let { runCatching { DiyanetApi.vakitler(it) }.getOrNull() }
         val data = if (!diyanet.isNullOrEmpty()) {
-            PrayerData(cache.locationName, SOURCE_DIYANET, diyanet, now)
+            val matchedDistrict = prefs.getString("ilce_name_${cache.locationKey}", null) ?: cache.matchedDistrict
+            PrayerData(cache.locationName, SOURCE_DIYANET, diyanet, now, matchedDistrict)
         } else {
             val lat = cache.latitude ?: return
             val lon = cache.longitude ?: return
-            val days = coroutineScope {
-                (0 until FALLBACK_DAYS).map { today.plusDays(it.toLong()) }
-                    .map { d -> async { AladhanApi.day(d, lat, lon) } }
-                    .map { it.await() }
-            }
+            val days = fetchAladhanDays(today, lat, lon)
             PrayerData(cache.locationName, SOURCE_FALLBACK, days, now)
         }
         save(cache.locationKey, data, cache.latitude, cache.longitude, today)
@@ -147,26 +154,37 @@ class PrayerRepository(context: Context) {
                 latitude = lat,
                 longitude = lon,
                 updatedAt = data.updatedAt,
+                matchedDistrict = data.matchedDistrict,
             ),
         )
     }
 
     private suspend fun fetch(location: UserLocation, key: String, today: LocalDate): PrayerData {
         val now = System.currentTimeMillis()
-        val diyanetDays = runCatching { loadDiyanet(location, key) }.getOrNull()
-        if (!diyanetDays.isNullOrEmpty()) {
-            return PrayerData(location.displayName, SOURCE_DIYANET, diyanetDays, now)
+        val diyanet = runCatching { loadDiyanet(location, key) }.getOrNull()
+        if (diyanet != null && diyanet.first.isNotEmpty()) {
+            return PrayerData(location.displayName, SOURCE_DIYANET, diyanet.first, now, diyanet.second)
         }
-        val days = coroutineScope {
-            (0 until FALLBACK_DAYS).map { today.plusDays(it.toLong()) }
-                .map { d -> async { AladhanApi.day(d, location.latitude, location.longitude) } }
-                .map { it.await() }
-        }
+        val days = fetchAladhanDays(today, location.latitude, location.longitude)
         return PrayerData(location.displayName, SOURCE_FALLBACK, days, now)
     }
 
+    private suspend fun fetchAladhanDays(today: LocalDate, lat: Double, lon: Double): List<PrayerDay> {
+        val currentYm = YearMonth.from(today)
+        val first = AladhanApi.month(currentYm, lat, lon)
+        val combined = if (first.count { !it.date.isBefore(today) } < MIN_DAYS_AHEAD) {
+            first + AladhanApi.month(currentYm.plusMonths(1), lat, lon)
+        } else {
+            first
+        }
+        return combined
+            .filter { !it.date.isBefore(today.minusDays(1)) }
+            .distinctBy { it.date }
+            .sortedBy { it.date }
+    }
+
     private fun CachedData.toDomain() =
-        PrayerData(locationName, source, days.map { it.toDomain() }, updatedAt)
+        PrayerData(locationName, source, days.map { it.toDomain() }, updatedAt, matchedDistrict)
 
     /** Bugünden başlayarak [count] günün tamamı kayıtlı mı? */
     private fun CachedData.covers(today: LocalDate, count: Int): Boolean {
@@ -184,14 +202,22 @@ class PrayerRepository(context: Context) {
 
     // ---- Diyanet bölge eşleştirme -----------------------------------------------------------
 
-    private suspend fun loadDiyanet(location: UserLocation, key: String): List<PrayerDay>? {
-        val ilceId = prefs.getString("ilce_$key", null)
-            ?: resolveIlceId(location)?.also { prefs.edit().putString("ilce_$key", it).apply() }
-            ?: return null
-        return DiyanetApi.vakitler(ilceId)
+    private suspend fun loadDiyanet(location: UserLocation, key: String): Pair<List<PrayerDay>, String?>? {
+        var ilceId = prefs.getString("ilce_$key", null)
+        var matchedName = prefs.getString("ilce_name_$key", null)
+        if (ilceId == null) {
+            val resolved = resolveIlce(location) ?: return null
+            ilceId = resolved.first
+            matchedName = resolved.second
+            prefs.edit()
+                .putString("ilce_$key", ilceId)
+                .putString("ilce_name_$key", matchedName)
+                .apply()
+        }
+        return DiyanetApi.vakitler(ilceId) to matchedName
     }
 
-    private suspend fun resolveIlceId(loc: UserLocation): String? {
+    private suspend fun resolveIlce(loc: UserLocation): Pair<String, String>? {
         if (loc.countryCode == null && loc.countryName == null) return null
 
         val countryNames = buildSet {
@@ -216,7 +242,12 @@ class PrayerRepository(context: Context) {
             ?: bestMatch(ilceler, { listOf(it.ad, it.adEn) }, listOf(sehir.ad, loc.adminArea))
             ?: ilceler.firstOrNull()
             ?: return null
-        return ilce.id
+        val matchedName = if (ilce.ad.toTitleTr() == sehir.ad.toTitleTr()) {
+            sehir.ad.toTitleTr()
+        } else {
+            "${ilce.ad.toTitleTr()}, ${sehir.ad.toTitleTr()}"
+        }
+        return ilce.id to matchedName
     }
 
     private fun <T> bestMatch(items: List<T>, names: (T) -> List<String>, candidates: List<String?>): T? {
@@ -259,8 +290,6 @@ class PrayerRepository(context: Context) {
 
         /** Önbellekte bugünden itibaren en az bu kadar gün bulunmalı; azalınca yenilenir. */
         const val MIN_DAYS_AHEAD = 7
-        /** Yedek kaynaktan indirilen gün sayısı (Diyanet zaten ~30 gün veriyor). */
-        private const val FALLBACK_DAYS = 10
         /** İnternetsiz konumun kayıtlı konumla "aynı yer" sayılacağı mesafe. */
         private const val NEAR_METERS = 15_000f
 

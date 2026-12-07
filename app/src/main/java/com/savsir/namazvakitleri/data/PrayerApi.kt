@@ -9,6 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -55,7 +56,6 @@ data class Ilce(
 @Serializable
 data class DiyanetVakit(
     @SerialName("MiladiTarihKisa") val miladi: String,
-    @SerialName("HicriTarihUzun") val hicri: String? = null,
     @SerialName("Imsak") val imsak: String,
     @SerialName("Gunes") val gunes: String,
     @SerialName("Ogle") val ogle: String,
@@ -77,7 +77,6 @@ object DiyanetApi {
         json.decodeFromString<List<DiyanetVakit>>(httpGet("$BASE/vakitler/$ilceId")).map { v ->
             PrayerDay(
                 date = LocalDate.parse(v.miladi, dateFormat),
-                hijri = v.hicri,
                 times = listOf(v.imsak, v.gunes, v.ogle, v.ikindi, v.aksam, v.yatsi)
                     .zip(PrayerType.entries)
                     .map { (t, type) -> PrayerTime(type, LocalTime.parse(t)) },
@@ -90,43 +89,41 @@ object DiyanetApi {
 // ---------------------------------------------------------------------------------------------
 
 @Serializable
-private data class AladhanResponse(val data: AladhanDay)
+private data class AladhanCalendarResponse(val data: List<AladhanDay>)
 
 @Serializable
 private data class AladhanDay(val timings: Map<String, String>, val date: AladhanDate)
 
 @Serializable
-private data class AladhanDate(val hijri: AladhanHijri? = null)
+private data class AladhanDate(val gregorian: AladhanGregorian)
 
 @Serializable
-private data class AladhanHijri(val day: String, val year: String, val month: AladhanMonth)
-
-@Serializable
-private data class AladhanMonth(val en: String)
+private data class AladhanGregorian(val date: String)
 
 object AladhanApi {
     private val dateFormat = DateTimeFormatter.ofPattern("dd-MM-yyyy")
 
-    suspend fun day(date: LocalDate, lat: Double, lon: Double): PrayerDay {
+    /** Verilen ayın tüm günleri için koordinata göre vakitleri çeker. */
+    suspend fun month(ym: YearMonth, lat: Double, lon: Double): List<PrayerDay> {
         // Gizlilik: koordinat ~1 km hassasiyete yuvarlanır; vakitler için fazlası gerekmez
         val url = String.format(
             Locale.US,
-            "https://api.aladhan.com/v1/timings/%s?latitude=%.2f&longitude=%.2f&method=13",
-            date.format(dateFormat), lat, lon,
+            "https://api.aladhan.com/v1/calendar/%d/%d?latitude=%.2f&longitude=%.2f&method=13",
+            ym.year, ym.monthValue, lat, lon,
         )
-        val d = json.decodeFromString<AladhanResponse>(httpGet(url)).data
-        fun t(key: String) = LocalTime.parse(d.timings.getValue(key).take(5))
-        return PrayerDay(
-            date = date,
-            hijri = d.date.hijri?.let { "${it.day.trimStart('0')} ${it.month.en} ${it.year}" },
-            times = listOf(
-                PrayerTime(PrayerType.IMSAK, t("Fajr")),
-                PrayerTime(PrayerType.GUNES, t("Sunrise")),
-                PrayerTime(PrayerType.OGLE, t("Dhuhr")),
-                PrayerTime(PrayerType.IKINDI, t("Asr")),
-                PrayerTime(PrayerType.AKSAM, t("Maghrib")),
-                PrayerTime(PrayerType.YATSI, t("Isha")),
-            ),
-        )
+        return json.decodeFromString<AladhanCalendarResponse>(httpGet(url)).data.map { d ->
+            fun t(key: String) = LocalTime.parse(d.timings.getValue(key).substringBefore(' ').take(5))
+            PrayerDay(
+                date = LocalDate.parse(d.date.gregorian.date, dateFormat),
+                times = listOf(
+                    PrayerTime(PrayerType.IMSAK, t("Fajr")),
+                    PrayerTime(PrayerType.GUNES, t("Sunrise")),
+                    PrayerTime(PrayerType.OGLE, t("Dhuhr")),
+                    PrayerTime(PrayerType.IKINDI, t("Asr")),
+                    PrayerTime(PrayerType.AKSAM, t("Maghrib")),
+                    PrayerTime(PrayerType.YATSI, t("Isha")),
+                ),
+            )
+        }
     }
 }
