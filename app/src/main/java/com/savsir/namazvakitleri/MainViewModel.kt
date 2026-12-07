@@ -20,6 +20,7 @@ import com.savsir.namazvakitleri.notify.PrayerNotifier
 import com.savsir.namazvakitleri.notify.PrayerScheduler
 import com.savsir.namazvakitleri.notify.SettingsStore
 import com.savsir.namazvakitleri.widget.PrayerWidgetReceiver
+import com.savsir.namazvakitleri.widget.WidgetPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +66,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         PrayerNotifier.ensureChannels(app)
         PrayerScheduler.reschedule(app)
+        PrayerNotifier.updateOngoing(app)
         // Sabit şehirler konum izni beklemeden yüklenir (gerekmedikçe ağa çıkılmaz)
         locationStore.current.cities.forEach { refreshCity(it) }
     }
@@ -73,13 +75,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setNotificationsEnabled(enabled: Boolean) = updateSettings { it.copy(enabled = enabled) }
 
+    fun setOngoingNotification(enabled: Boolean) {
+        settingsStore.update { it.copy(ongoing = enabled) }
+        PrayerScheduler.reschedule(getApplication())
+        PrayerNotifier.updateOngoing(getApplication())
+    }
+
     fun setPrayerNotification(type: PrayerType, on: Boolean) =
         updateSettings { it.copy(prayers = if (on) it.prayers + type else it.prayers - type) }
 
     fun setReminderMinutes(minutes: Int) = updateSettings { it.copy(reminderMinutes = minutes) }
 
     /** İzin ekranından dönüldüğünde alarmı yeni izin durumuna göre yeniden kur. */
-    fun rescheduleNotifications() = PrayerScheduler.reschedule(getApplication())
+    fun rescheduleNotifications() {
+        PrayerScheduler.reschedule(getApplication())
+        PrayerNotifier.updateOngoing(getApplication())
+    }
 
     private fun updateSettings(transform: (NotificationSettings) -> NotificationSettings) {
         settingsStore.update(transform)
@@ -167,6 +178,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (granted && locationStore.current.useGps) refreshGps()
     }
 
+    fun syncLocationPermission(granted: Boolean) {
+        val newlyGranted = granted && !_hasPermission.value
+        _hasPermission.value = granted
+        if (newlyGranted && locationStore.current.useGps) refreshGps()
+    }
+
     fun refresh(id: String, force: Boolean = false) {
         if (id == LocationConfig.GPS_ID) {
             refreshGps(force)
@@ -188,7 +205,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val data = block()
                 setPage(id) { it.copy(loading = false, data = data) }
-                if (id == locationStore.current.effectivePrimaryId) onPrimaryChanged()
+                if (id == locationStore.current.effectivePrimaryId) {
+                    onPrimaryChanged()
+                } else if (id in WidgetPrefs.allActiveLocationIds(getApplication())) {
+                    PrayerScheduler.reschedule(getApplication())
+                    PrayerWidgetReceiver.refresh(getApplication())
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -206,6 +228,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Bildirimler ve widget ana konumu kullandığından, ana konum ya da verisi değişince yenilenir. */
     private fun onPrimaryChanged() {
         PrayerScheduler.reschedule(getApplication())
+        PrayerNotifier.updateOngoing(getApplication())
         PrayerWidgetReceiver.refresh(getApplication())
     }
 }

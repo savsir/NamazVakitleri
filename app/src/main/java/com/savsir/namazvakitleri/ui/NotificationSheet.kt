@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +59,7 @@ fun NotificationSheet(
     exactAlarmAllowed: Boolean,
     onDismiss: () -> Unit,
     onEnabledChange: (Boolean) -> Unit,
+    onOngoingChange: (Boolean) -> Unit,
     onPrayerChange: (PrayerType, Boolean) -> Unit,
     onReminderChange: (Int) -> Unit,
     onFixNotificationPermission: () -> Unit,
@@ -80,15 +82,17 @@ fun NotificationSheet(
             )
 
             MasterSwitch(settings.enabled, onEnabledChange)
+            Spacer(Modifier.height(10.dp))
+            OngoingSwitch(enabled = settings.ongoing, onChange = onOngoingChange)
 
-            AnimatedVisibility(settings.enabled && !notificationsAllowed) {
+            AnimatedVisibility((settings.enabled || settings.ongoing) && !notificationsAllowed) {
                 Warning(
-                    text = "Bildirim izni kapalı; vakit bildirimleri gösterilemiyor.",
+                    text = "Bildirim izni kapalı; bildirimler gösterilemiyor.",
                     action = "İzni aç",
                     onAction = onFixNotificationPermission,
                 )
             }
-            AnimatedVisibility(settings.enabled && !exactAlarmAllowed) {
+            AnimatedVisibility((settings.enabled || settings.ongoing) && !exactAlarmAllowed) {
                 Warning(
                     text = "Tam zamanlı alarm izni yok; bildirimler birkaç dakika gecikebilir.",
                     action = "İzin ver",
@@ -161,6 +165,51 @@ private fun MasterSwitch(enabled: Boolean, onChange: (Boolean) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            Switch(
+                checked = enabled,
+                onCheckedChange = null,
+                thumbContent = if (enabled) {
+                    { Icon(Icons.Rounded.Check, null, Modifier.size(SwitchDefaults.IconSize)) }
+                } else null,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun OngoingSwitch(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val container by animateColorAsState(
+        if (enabled) colors.secondaryContainer else colors.surfaceContainerHigh,
+        label = "ongoing",
+    )
+    Surface(
+        checked = enabled,
+        onCheckedChange = onChange,
+        shape = RoundedCornerShape(24.dp),
+        color = container,
+        contentColor = if (enabled) colors.onSecondaryContainer else colors.onSurface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+            ShapedIcon(
+                icon = Icons.Rounded.Schedule,
+                shape = MaterialShapes.Cookie6Sided.toShape(),
+                container = if (enabled) colors.secondary else colors.surfaceContainerHighest,
+                tint = if (enabled) colors.onSecondary else colors.onSurfaceVariant,
+                size = 44,
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Kalıcı bildirim", style = MaterialTheme.typography.titleMediumEmphasized)
+                Text(
+                    "Bildirim panelinde sıradaki vakti ve kalan süreyi sessizce gösterir",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (enabled) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
             Switch(
                 checked = enabled,
                 onCheckedChange = null,

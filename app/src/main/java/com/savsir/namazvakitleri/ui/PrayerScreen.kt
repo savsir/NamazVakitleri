@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Brightness5
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Explore
@@ -119,14 +120,16 @@ import com.savsir.namazvakitleri.widget.PrayerWidgetReceiver
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneId
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val trLocale: Locale = Locale.forLanguageTag("tr-TR")
 private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
 private val shortDateFormat = DateTimeFormatter.ofPattern("d MMMM", trLocale)
+private val miladiDateFormat = DateTimeFormatter.ofPattern("d MMMM EEEE", trLocale)
 private val updatedFormat = DateTimeFormatter.ofPattern("d MMMM HH:mm", trLocale)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -144,6 +147,7 @@ fun PrayerScreen(viewModel: MainViewModel) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
     var showQibla by rememberSaveable { mutableStateOf(false) }
+    var showMonthly by rememberSaveable { mutableStateOf(false) }
     var scrollToId by remember { mutableStateOf<String?>(null) }
 
     fun hasLocation() = ContextCompat.checkSelfPermission(
@@ -163,6 +167,7 @@ fun PrayerScreen(viewModel: MainViewModel) {
         exactAlarmAllowed = PrayerScheduler.canScheduleExact(context)
         hasWidgets = PrayerWidgetReceiver.hasWidgets(context)
         batteryUnrestricted = BackgroundRestrictions.isIgnoringBatteryOptimizations(context)
+        viewModel.syncLocationPermission(hasLocation())
         viewModel.rescheduleNotifications()
         onPauseOrDispose { }
     }
@@ -257,6 +262,12 @@ fun PrayerScreen(viewModel: MainViewModel) {
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             },
+            onOngoingChange = { on ->
+                viewModel.setOngoingNotification(on)
+                if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed) {
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
             onPrayerChange = viewModel::setPrayerNotification,
             onReminderChange = viewModel::setReminderMinutes,
             onFixNotificationPermission = {
@@ -339,13 +350,27 @@ fun PrayerScreen(viewModel: MainViewModel) {
         }
     }
 
+    if (showMonthly) {
+        val activeData = pages[pageIds.getOrNull(pagerState.currentPage)]?.data
+        if (activeData != null) {
+            MonthlyScheduleSheet(
+                locationName = activeData.locationName,
+                days = activeData.days,
+                today = now.toLocalDate(),
+                onDismiss = { showMonthly = false },
+            )
+        } else {
+            LaunchedEffect(Unit) { showMonthly = false }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopRow(
                 pageIds = pageIds,
                 currentPage = pagerState.currentPage,
-                notificationsOn = settings.enabled && notificationsAllowed,
+                notificationsOn = (settings.enabled || settings.ongoing) && notificationsAllowed,
                 onAddCity = { showPicker = true },
                 onQibla = { showQibla = true },
                 onNotifications = { showNotifications = true },
@@ -369,7 +394,7 @@ fun PrayerScreen(viewModel: MainViewModel) {
         // ve üreticinin dondurması bu alarmları saatlerce bekletebiliyor
         val vendor = BackgroundRestrictions.vendor
         val vendorPending = vendor != null && !vendorHintDismissed
-        val backgroundHint = if ((hasWidgets || settings.enabled) && (!batteryUnrestricted || vendorPending)) {
+        val backgroundHint = if ((hasWidgets || settings.enabled || settings.ongoing) && (!batteryUnrestricted || vendorPending)) {
             BackgroundHint(
                 vendorInstructions = vendor?.instructions?.takeIf { vendorPending },
                 onBattery = if (batteryUnrestricted) null else {
@@ -399,14 +424,16 @@ fun PrayerScreen(viewModel: MainViewModel) {
                 page = page,
                 now = now,
                 hasPermission = hasPermission,
+                hasWidgets = hasWidgets,
                 onRequestPermission = ::requestPermissions,
                 onRefresh = {
                     if (page.isGps && !hasPermission) requestPermissions()
                     else viewModel.refresh(id, force = true)
                 },
                 onStale = { viewModel.refresh(id) },
-                // Widget'lar vakit geçişinde tam alarmla yenilenir; izin yoksa saatlerce gecikebilir
-                onFixWidgetAlarm = if (hasWidgets && !exactAlarmAllowed) ::requestExactAlarm else null,
+                onShowMonthly = { showMonthly = true },
+                // Widget ve kalıcı bildirim vakit geçişinde tam alarmla yenilenir; izin yoksa gecikebilir
+                onFixWidgetAlarm = if ((hasWidgets || settings.ongoing) && !exactAlarmAllowed) ::requestExactAlarm else null,
                 backgroundHint = backgroundHint,
             )
         }
@@ -491,9 +518,11 @@ private fun LocationPage(
     page: PageState,
     now: LocalDateTime,
     hasPermission: Boolean,
+    hasWidgets: Boolean,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
     onStale: () -> Unit,
+    onShowMonthly: () -> Unit,
     onFixWidgetAlarm: (() -> Unit)?,
     backgroundHint: BackgroundHint?,
 ) {
@@ -532,7 +561,9 @@ private fun LocationPage(
             loading = page.loading,
             error = page.error,
             isGps = page.isGps,
+            hasWidgets = hasWidgets,
             onRefresh = onRefresh,
+            onShowMonthly = onShowMonthly,
             onFixWidgetAlarm = onFixWidgetAlarm,
             backgroundHint = backgroundHint,
         )
@@ -549,7 +580,9 @@ private fun PrayerContent(
     loading: Boolean,
     error: String?,
     isGps: Boolean,
+    hasWidgets: Boolean,
     onRefresh: () -> Unit,
+    onShowMonthly: () -> Unit,
     onFixWidgetAlarm: (() -> Unit)?,
     backgroundHint: BackgroundHint?,
 ) {
@@ -562,7 +595,7 @@ private fun PrayerContent(
         ),
     ) {
         item(key = "header") {
-            LocationHeader(data, loading, isGps, onRefresh)
+            LocationHeader(data, now.toLocalDate(), loading, isGps, onRefresh)
         }
 
         if (onFixWidgetAlarm != null) {
@@ -580,7 +613,8 @@ private fun PrayerContent(
                         Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            "Tam zamanlı alarm izni yok; widget vakit geçişlerinde geç güncellenebilir.",
+                            if (hasWidgets) "Tam zamanlı alarm izni yok; widget vakit geçişlerinde geç güncellenebilir."
+                            else "Tam zamanlı alarm izni yok; sayaç ve bildirimler vakit geçişlerinde gecikebilir.",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
@@ -637,12 +671,24 @@ private fun PrayerContent(
         }
 
         item(key = "title") {
-            Text(
-                "Bugünün vakitleri",
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 8.dp, bottom = 12.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 8.dp),
+            ) {
+                Text(
+                    "Bugünün vakitleri",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (data.days.isNotEmpty()) {
+                    TextButton(onClick = onShowMonthly) {
+                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Aylık")
+                    }
+                }
+            }
         }
 
         val times = schedule.today.times
@@ -662,7 +708,11 @@ private fun PrayerContent(
 
         item(key = "source") {
             val info = buildList {
-                add("Kaynak: ${data.source}")
+                if (isGps && !data.matchedDistrict.isNullOrBlank()) {
+                    add("Kaynak: ${data.source} (${data.matchedDistrict})")
+                } else {
+                    add("Kaynak: ${data.source}")
+                }
                 if (data.updatedAt > 0) {
                     val updated = Instant.ofEpochMilli(data.updatedAt).atZone(ZoneId.systemDefault())
                     add("Son güncelleme: ${updated.format(updatedFormat)}")
@@ -686,6 +736,7 @@ private fun PrayerContent(
 @Composable
 private fun LocationHeader(
     data: PrayerData,
+    today: LocalDate,
     loading: Boolean,
     isGps: Boolean,
     onRefresh: () -> Unit,
@@ -710,6 +761,12 @@ private fun LocationHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Text(
+                today.format(miladiDateFormat),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 34.dp, top = 2.dp),
+            )
         }
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             if (loading) {
