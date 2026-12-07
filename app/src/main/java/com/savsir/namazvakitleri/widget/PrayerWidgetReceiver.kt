@@ -19,6 +19,7 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.updateAll
 import com.savsir.namazvakitleri.notify.BackgroundRefresh
+import com.savsir.namazvakitleri.notify.PrayerNotifier
 import com.savsir.namazvakitleri.notify.PrayerScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,11 @@ class PrayerWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
         WidgetPrefs.remove(context, appWidgetIds)
+    }
+
+    override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
+        super.onRestored(context, oldWidgetIds, newWidgetIds)
+        WidgetPrefs.migrate(context, oldWidgetIds, newWidgetIds)
     }
 
     override fun onDisabled(context: Context) {
@@ -199,6 +205,11 @@ class NextPrayerWidgetReceiver : AppWidgetProvider() {
         WidgetPrefs.remove(context, appWidgetIds)
     }
 
+    override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
+        super.onRestored(context, oldWidgetIds, newWidgetIds)
+        WidgetPrefs.migrate(context, oldWidgetIds, newWidgetIds)
+    }
+
     override fun onDisabled(context: Context) {
         PrayerScheduler.reschedule(context)
     }
@@ -223,10 +234,12 @@ class WidgetTickReceiver : BroadcastReceiver() {
                 // takılır ya da süreç öldürülürse widget eski vakitte kalmasın, alarm zinciri kopmasın
                 PrayerScheduler.reschedule(app)
                 PrayerWidgetReceiver.updateAllWidgets(app)
+                PrayerNotifier.updateOngoing(app)
                 // "Her zaman izin ver" açıksa seyahatte widget yeni yerin vakitlerine geçer
                 BackgroundRefresh.run(app)
                 PrayerScheduler.reschedule(app)
                 PrayerWidgetReceiver.updateAllWidgets(app)
+                PrayerNotifier.updateOngoing(app)
             } finally {
                 pending.finish()
             }

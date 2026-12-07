@@ -9,11 +9,14 @@ import com.savsir.namazvakitleri.data.LocationConfig
 import com.savsir.namazvakitleri.data.LocationProvider
 import com.savsir.namazvakitleri.data.LocationStore
 import com.savsir.namazvakitleri.data.PrayerRepository
+import com.savsir.namazvakitleri.widget.WidgetPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -47,20 +50,40 @@ object BackgroundRefresh {
 
     private suspend fun refresh(app: Context) {
         val repository = PrayerRepository(app)
-        try {
-            val config = LocationStore(app).current
-            when (val primary = config.effectivePrimaryId) {
-                null -> Unit
-                // Ana konum sabit bir şehirse konum gerekmez
-                LocationConfig.GPS_ID ->
-                    if (hasBackgroundLocation(app)) repository.load(LocationProvider(app).current())
-                    else repository.refreshStoredLocation()
-                else -> config.cities.firstOrNull { it.ilceId == primary }?.let { repository.loadCity(it) }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // İnternet/konum yok: kayıtlı veriyle devam
+        val config = LocationStore(app).current
+        val ids = buildSet {
+            config.effectivePrimaryId?.let(::add)
+            addAll(WidgetPrefs.allActiveLocationIds(app))
+        }
+        if (ids.isEmpty()) return
+
+        coroutineScope {
+            ids.map { id ->
+                async {
+                    try {
+                        withTimeoutOrNull(6_000L) { refreshOne(app, repository, config, id) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // İnternet/konum yok: kayıtlı veriyle devam
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    private suspend fun refreshOne(
+        app: Context,
+        repository: PrayerRepository,
+        config: LocationConfig,
+        id: String,
+    ) {
+        when (id) {
+            // Ana konum sabit bir şehirse konum gerekmez
+            LocationConfig.GPS_ID ->
+                if (hasBackgroundLocation(app)) repository.load(LocationProvider(app).current())
+                else repository.refreshStoredLocation()
+            else -> config.cities.firstOrNull { it.ilceId == id }?.let { repository.loadCity(it) }
         }
     }
 }

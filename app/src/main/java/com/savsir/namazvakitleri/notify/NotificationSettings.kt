@@ -12,6 +12,8 @@ data class NotificationSettings(
     val prayers: Set<PrayerType> = PrayerType.entries.toSet() - PrayerType.GUNES,
     /** Vakitten kaç dakika önce hatırlatılacağı; 0 = kapalı. */
     val reminderMinutes: Int = 0,
+    /** Sıradaki vakti ve kalan süreyi bildirim çekmecesinde sürekli göster. */
+    val ongoing: Boolean = false,
 ) {
     companion object {
         val reminderOptions = listOf(0, 10, 15, 30, 45)
@@ -32,6 +34,7 @@ class SettingsStore(context: Context) {
             .putBoolean("enabled", next.enabled)
             .putStringSet("prayers", next.prayers.map { it.name }.toSet())
             .putInt("reminder", next.reminderMinutes)
+            .putBoolean("ongoing", next.ongoing)
             .apply()
         _state.value = next
     }
@@ -45,6 +48,7 @@ class SettingsStore(context: Context) {
                 ?.toSet()
                 ?: defaults.prayers,
             reminderMinutes = prefs.getInt("reminder", defaults.reminderMinutes),
+            ongoing = prefs.getBoolean("ongoing", defaults.ongoing),
         )
     }
 }
