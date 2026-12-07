@@ -1,5 +1,7 @@
 package com.savsir.namazvakitleri.widget
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
@@ -26,6 +28,8 @@ import androidx.glance.layout.height
 import androidx.glance.material3.ColorProviders
 import androidx.glance.unit.ColorProvider
 import com.savsir.namazvakitleri.R
+import com.savsir.namazvakitleri.data.LocationConfig
+import com.savsir.namazvakitleri.data.LocationStore
 import com.savsir.namazvakitleri.data.PrayerType
 import com.savsir.namazvakitleri.data.Schedule
 import com.savsir.namazvakitleri.ui.theme.DarkColors
@@ -112,10 +116,82 @@ internal object WidgetPrefs {
         WidgetSignal.bump()
     }
 
+    /** Widget'a atanmış konum kimliği (null ise ana konum kullanılır). */
+    fun locationId(context: Context, appWidgetId: Int): String? =
+        prefs(context).getString("location_$appWidgetId", null)?.takeIf { it.isNotBlank() }
+
+    fun setLocationId(context: Context, appWidgetId: Int, locationId: String?) {
+        val editor = prefs(context).edit()
+        if (locationId.isNullOrBlank()) editor.remove("location_$appWidgetId")
+        else editor.putString("location_$appWidgetId", locationId)
+        editor.apply()
+        WidgetSignal.bump()
+    }
+
     fun remove(context: Context, appWidgetIds: IntArray) {
         val editor = prefs(context).edit()
-        appWidgetIds.forEach { editor.remove("opacity_$it") }
+        appWidgetIds.forEach {
+            editor.remove("opacity_$it")
+            editor.remove("location_$it")
+        }
         editor.apply()
+    }
+
+    /** Yedekleme/geri yükleme sonrası yenilenen widget kimliklerine ayarları taşır. */
+    fun migrate(context: Context, oldIds: IntArray, newIds: IntArray) {
+        val p = prefs(context)
+        val count = minOf(oldIds.size, newIds.size)
+        val moves = (0 until count).mapNotNull { i ->
+            val oldId = oldIds[i]
+            val newId = newIds[i]
+            if (oldId == newId) null
+            else Triple(
+                newId,
+                if (p.contains("opacity_$oldId")) p.getFloat("opacity_$oldId", 1f) else null,
+                if (p.contains("location_$oldId")) p.getString("location_$oldId", null) else null,
+            )
+        }
+        if (moves.isEmpty()) return
+
+        val editor = p.edit()
+        val keptIds = newIds.toSet()
+        for (i in 0 until count) {
+            val oldId = oldIds[i]
+            if (oldId != newIds[i] && oldId !in keptIds) {
+                editor.remove("opacity_$oldId").remove("location_$oldId")
+            }
+        }
+        moves.forEach { (newId, opacity, location) ->
+            if (opacity != null) editor.putFloat("opacity_$newId", opacity)
+            if (location != null) editor.putString("location_$newId", location)
+        }
+        editor.apply()
+    }
+
+    /** Widget'ın geçerli konum kimliğini çözer; seçili konum silindiyse ana konuma düşer. */
+    fun resolveLocationId(
+        context: Context,
+        appWidgetId: Int,
+        config: LocationConfig = LocationStore(context).current,
+    ): String? {
+        val stored = locationId(context, appWidgetId)
+        return when {
+            stored == null -> config.effectivePrimaryId
+            stored == LocationConfig.GPS_ID -> if (config.useGps) LocationConfig.GPS_ID else config.effectivePrimaryId
+            config.cities.any { it.ilceId == stored } -> stored
+            else -> config.effectivePrimaryId
+        }
+    }
+
+    /** Ekrandaki tüm widget'ların aktif olarak kullandığı konum kimlikleri. */
+    fun allActiveLocationIds(context: Context): Set<String> {
+        val manager = AppWidgetManager.getInstance(context)
+        val config = LocationStore(context).current
+        val ids = manager.getAppWidgetIds(ComponentName(context, PrayerWidgetReceiver::class.java)) +
+            manager.getAppWidgetIds(ComponentName(context, NextPrayerWidgetReceiver::class.java))
+        return buildSet {
+            ids.forEach { id -> resolveLocationId(context, id, config)?.let(::add) }
+        }
     }
 }
 
