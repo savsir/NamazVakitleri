@@ -4,14 +4,14 @@ Diyanet İşleri Başkanlığı verileriyle namaz vakitlerini gösteren, reklams
 
 ## Özellikler
 
-- **Günlük vakitler:** İmsak, Güneş, Öğle, İkindi, Akşam ve Yatsı; hicri tarih ve sıradaki vakte kalan süre
+- **Günlük ve aylık vakitler:** İmsak, Güneş, Öğle, İkindi, Akşam ve Yatsı; sıradaki vakte kalan süre ve aylık imsakiye
 - **Konum seçimi:** Ülke / şehir / ilçe listesinden seçim ya da cihaz konumuyla otomatik bulma
-- **Bildirimler:** Her vakit için ayrı ayrı açılıp kapatılabilen vakit bildirimleri
+- **Bildirimler:** Her vakit için ayrı ayrı açılıp kapatılabilen vakit bildirimleri ve isteğe bağlı kalıcı vakit sayacı bildirimi
 - **Kıble pusulası**
 - **Widget'lar:**
   - *Günün Vakitleri* — bugünün tüm vakitleri; şu anki ve sıradaki vakit vurgulu
   - *Vakit Sayacı* — şu anki vakit, sıradaki vakit ve kalan süre (1x1'den büyük boyutlara kadar)
-  - Ayarlanabilir widget opaklığı
+  - Widget başına konum seçimi ve ayarlanabilir opaklık
 - **Arka planda güncelleme:** Vakitler düzenli olarak yenilenir; pil optimizasyonu ve üretici kısıtlamaları için uyarı verilir
 
 ## Veri kaynakları
